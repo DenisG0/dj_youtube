@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube Web Audio PoC</title>
+    <style>
+        body { font-family: monospace; background: #1e1e1e; color: #d4d4d4; padding: 2rem; }
+        button { padding: 10px 20px; font-size: 16px; margin: 10px 0; cursor: pointer; }
+        pre { background: #000; padding: 15px; border-radius: 5px; min-height: 150px; overflow-y: auto; }
+        .success { color: #0f0; }
+        .error { color: #f00; }
+        .info { color: #0cf; }
+    </style>
+</head>
+<body>
+    <h2>YouTube Iframe + Web Audio API Proof of Concept</h2>
+    <p>This page tests if it's possible to route audio from a YouTube Iframe into the Web Audio API.</p>
+    
+    <div id="player"></div>
+    <br>
+    <button id="testAudio">Start AudioContext & Attempt Connections</button>
+    <br>
+    
+    <h3>Test Output Log:</h3>
+    <pre id="log">Waiting for YouTube API...</pre>
+
+    <script>
+        const logEl = document.getElementById('log');
+        function log(msg, type = "info") {
+            logEl.innerHTML += `<span class="${type}">[${new Date().toLocaleTimeString()}] ${msg}</span><br>`;
+            console.log(`[${type.toUpperCase()}] ${msg}`);
+        }
+
+        // 1. Inject YouTube Iframe API
+        log('Injecting YouTube Iframe API script...');
+        const tag = document.createElement('script');
+        tag.src = "https://www.youtube.com/iframe_api";
+        const firstScriptTag = document.getElementsByTagName('script')[0];
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+        let player;
+        
+        // 2. This function is called globally when the YouTube API is ready
+        window.onYouTubeIframeAPIReady = function() {
+            log('YouTube API ready. Initializing player...');
+            player = new YT.Player('player', {
+                height: '300',
+                width: '500',
+                videoId: 'jfKfPfyJRdk', // Lofi Girl Radio
+                playerVars: { 'autoplay': 0 },
+                events: {
+                    'onReady': () => log('Player is ready.', 'success')
+                }
+            });
+        };
+
+        // 3. Audio Context Testing Logic
+        document.getElementById('testAudio').addEventListener('click', () => {
+            log('--- Starting Web Audio Test ---');
+            
+            // AudioContext must be started after a user gesture (clicking the button)
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            log('AudioContext created properly.', 'success');
+
+            const iframe = player.getIframe();
+            log('Grabbed the iframe element from the video player.');
+
+            // ATTEMPT 1: createMediaElementSource
+            log('Attempt 1: Trying to use AudioContext.createMediaElementSource(iframe)...');
+            try {
+                // This will fail because createMediaElementSource expects an HTMLMediaElement (<audio> or <video>)
+                // not an HTMLIFrameElement.
+                const source = audioCtx.createMediaElementSource(iframe);
+                log('Attempt 1 Succeeded?! (This is highly unexpected)', 'success');
+            } catch (err) {
+                log(`Attempt 1 Failed as expected: ${err.name} - ${err.message}`, 'error');
+                log('&rarr; Reason: Web Audio API cannot natively attach to a cross-origin <iframe> element. It expects a local &lt;audio&gt; or &lt;video&gt; tag.', 'info');
+            }
+
+            // ATTEMPT 2: captureStream
+            log('Attempt 2: Trying to use iframe.captureStream() to get a MediaStream...');
+            try {
+                // There is a method called captureStream() on <audio>/<video> elements, but iframe does not have it.
+                if (typeof iframe.captureStream === 'function') {
+                    const stream = iframe.captureStream();
+                    const streamSource = audioCtx.createMediaStreamSource(stream);
+                    log('Attempt 2 Succeeded?!', 'success');
+                } else {
+                    throw new Error('captureStream() is not a function on an HTMLIFrameElement.');
+                }
+            } catch (err) {
+                log(`Attempt 2 Failed as expected: ${err.message}`, 'error');
+            }
+            
+            // ATTEMPT 3: What if we try to dig into the iframe contentWindow to find the <video> tag?
+            log('Attempt 3: Trying to access the internal <video> tag inside the iframe (CORS check)...');
+            try {
+                const innerDoc = iframe.contentDocument || iframe.contentWindow.document;
+                const innerVideo = innerDoc.querySelector('video');
+                log('Attempt 3 Succeeded?! Found the internal video! (Highly unexpected on web)', 'success');
+            } catch (err) {
+                log(`Attempt 3 Failed as expected: ${err.name} - ${err.message}`, 'error');
+                log('&rarr; Reason: Cross-Origin Resource Sharing (CORS) prevents the parent page from interacting with the DOM of an iframe hosted on youtube.com.', 'info');
+            }
+
+            log('--- Test Concluded ---');
+            log('Conclusion: You CANNOT route YouTube Iframe audio into a Web Audio API graph. You can only control its volume linearly via `player.setVolume()`.', 'info');
+        });
+    </script>
+</body>
+</html>
